@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """The add-on in a real Cockpit session, on a throw-away machine with systemd,
-UFW and Docker (CI, test workflow, job e2e; never a machine you use).
+UFW and Docker (CI, test workflow, jobs e2e and e2e-vm; never a machine you use).
 Playwright drives Chromium through Cockpit's own login and shell. Spec 4.7:
 
   0. Cockpit before the add-on is installed: the errors the browser shows for
@@ -13,7 +13,7 @@ Playwright drives Chromium through Cockpit's own login and shell. Spec 4.7:
      cockpit-security-scan.service; Docker's 0.0.0.0:8080 is "reachable from
      the internet, UFW does not apply here"; the state 0600, the status 0644,
      every source read; the menu icon as the status verb says; fail2ban's
-     jail on 8080 with Ubuntu's default ban at the hook input is "does not
+     jail on 8080 with the distribution's default ban at the hook input is "does not
      protect container ports", its banned address listed (stage 2a); a
      socket-activated sshd without /run/sshd is "not checkable" with the fix
      the page names (decision 9.6), and that fix is then applied;
@@ -34,7 +34,9 @@ Playwright drives Chromium through Cockpit's own login and shell. Spec 4.7:
      error of another kind than the baseline's.
 
 Environment: ADMIN_USER, ADMIN_PW (sudo group), PLAIN_USER, PLAIN_PW, NEW_DEB,
-NEW_VERSION (test/e2e/setup.sh did the rest). Writes screenshots, report.json,
+NEW_VERSION (test/e2e/setup.sh did the rest); in a VM (job e2e-vm) PLAYWRIGHT_WS,
+the Playwright server on the CI runner whose browser to use, which reaches the
+machine's Cockpit at the same address. Writes screenshots, report.json,
 report.md and the raw outputs of the sources (capture/, for fixtures) to the
 folder given; exit 1 if a step failed.
 """
@@ -262,7 +264,8 @@ def environment(browser):
 
 def main():
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        ws = E.get("PLAYWRIGHT_WS")
+        browser = p.chromium.connect(ws) if ws else p.chromium.launch()
         environment(browser)
 
         # 0. Cockpit on its own: the baseline of errors that are not the add-on's.
