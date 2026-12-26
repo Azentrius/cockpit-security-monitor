@@ -35,6 +35,6 @@ jobs:
     name: e2e-suite
     # The same full commit in uses and in suite (job plan checks it). After a change of the suite
     # or its released combination in Host Settings, move both to the merged commit there.
-    uses: Azentrius/cockpit-host-settings/.github/workflows/suite.yml@86fa8ec47e8ef5761a0b9503b053a33095ef3c56
+    uses: Azentrius/cockpit-host-settings/.github/workflows/suite.yml@3b68c71caf8af01e8eb6e51c966b1a1cb3bd1b93
     with:
-      suite: 86fa8ec47e8ef5761a0b9503b053a33095ef3c56
+      suite: 3b68c71caf8af01e8eb6e51c966b1a1cb3bd1b93
