@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2 – 2026-12-26
 
 A port marked as expected no longer reads as fixed.
 
