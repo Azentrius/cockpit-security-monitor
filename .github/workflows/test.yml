@@ -203,6 +203,137 @@ jobs:
           name: e2e-session
           path: e2e-session/
 
+  # The same session on Debian 13 and Ubuntu 26.04, each in a VM (tools/vm.sh: the distribution's
+  # pinned cloud image under KVM on this runner), with the distribution's own Cockpit, UFW, Docker
+  # and fail2ban. The set-up and the test run in the machine, the test as its user ci with sudo. The
+  # browser stays on this runner behind a Playwright server bound to 127.0.0.1, which an SSH tunnel
+  # brings into the machine; the machine's port 9090 is forwarded here. UFW lets in this runner,
+  # which QEMU shows the machine as 10.0.2.2, and else what the job e2e lets in.
+  e2e-vm:
+    name: e2e (${{ matrix.os }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [debian-13, ubuntu-26.04]
+    env:
+      VM_PORTS: "9090"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The package of this build, QEMU and cloud-init's seed tool
+        run: |
+          sh tools/apt-get.sh update
+          sh tools/apt-get.sh install --no-install-recommends rpm qemu-system-x86 qemu-utils cloud-image-utils
+          make packages
+      - name: Playwright (pinned in test/requirements.txt)
+        run: pip install -q -r test/requirements.txt
+      # Only the browser, two tries of four minutes (see the job test).
+      - name: Browser (Chromium from Playwright's CDN, two tries)
+        timeout-minutes: 10
+        run: |
+          for try in 1 2; do
+            timeout --kill-after=10s 4m python -m playwright install chromium > /dev/null && exit 0
+            echo "::warning::playwright install failed or hung (try $try)"
+          done
+          exit 1
+      - name: KVM for the runner's user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Which cloud image
+        id: image
+        env:
+          OS: ${{ matrix.os }}
+        run: echo "name=$(sh tools/vm.sh image "$OS")" >> "$GITHUB_OUTPUT"
+      - name: The cloud image (kept between runs by its pinned name; tools/vm.sh checks its checksum)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/azentrius-vm
+          key: vm-${{ steps.image.outputs.name }}
+      - name: Boot ${{ matrix.os }} (tools/vm.sh)
+        env:
+          OS: ${{ matrix.os }}
+        run: sh tools/vm.sh start "$OS"
+      # The scripts go in on standard input: neither the passwords nor a package's own script that
+      # reads standard input can get in the way (apt-get reads /dev/null).
+      - name: Cockpit, the package and Playwright in the machine
+        run: |
+          sh tools/vm.sh root install -d -o ci -g ci /home/ci/sm
+          tar -cf - dist/*.deb test/e2e test/e2e_session.py tools/apt-get.sh |
+            sh tools/vm.sh root runuser -u ci -- tar -C /home/ci/sm -xf -
+          sh tools/vm.sh root env PLAYWRIGHT="$(grep '^playwright==' test/requirements.txt)" sh -es << 'EOF'
+          cd /home/ci/sm
+          sh tools/apt-get.sh update < /dev/null
+          # libatomic1: for the Node that Playwright brings, not in every cloud image.
+          sh tools/apt-get.sh install --no-install-recommends cockpit-ws cockpit-system cockpit-bridge \
+              curl libatomic1 python3-venv < /dev/null
+          dpkg-query -W cockpit-ws cockpit-bridge cockpit-system
+          systemctl start cockpit.socket
+          runuser -u ci -- python3 -m venv /home/ci/sm/venv
+          runuser -u ci -- /home/ci/sm/venv/bin/pip install -q "$PLAYWRIGHT"
+          EOF
+      - name: Two users, UFW on, Docker publishing 8080, fail2ban, a public address and a VPN in the machine
+        run: |
+          admin_pw=$(openssl rand -hex 16)
+          plain_pw=$(openssl rand -hex 16)
+          echo "::add-mask::$admin_pw"
+          echo "::add-mask::$plain_pw"
+          sh tools/vm.sh root sh -es << EOF
+          umask 077
+          cat > /home/ci/sm/session.env << 'ENV'
+          export ADMIN_USER=smadmin ADMIN_PW=$admin_pw PLAIN_USER=smplain PLAIN_PW=$plain_pw
+          export NEW_VERSION=$(sh tools/check-version.sh) NEW_DEB=/home/ci/sm/$(ls dist/*.deb)
+          export PLAYWRIGHT_WS=ws://127.0.0.1:3333/
+          ENV
+          chown ci: /home/ci/sm/session.env
+          umask 022
+          . /home/ci/sm/session.env
+          RUNNER=10.0.2.2 sh /home/ci/sm/test/e2e/setup.sh < /dev/null
+          dpkg-query -W ufw docker.io fail2ban
+          EOF
+          for user_pw in "smadmin:$admin_pw" "smplain:$plain_pw"; do
+            code=$(curl -sk -u "$user_pw" -o /dev/null -w '%{http_code}' https://localhost:9090/cockpit/login)
+            echo "login ${user_pw%%:*}: HTTP $code"
+            [ "$code" = 200 ]
+          done
+      - name: The Playwright server here, tunnelled into the machine
+        run: |
+          nohup python -m playwright run-server --port 3333 --host 127.0.0.1 > "$RUNNER_TEMP/playwright-server.log" 2>&1 &
+          up=0
+          for _ in $(seq 1 50); do
+            if (exec 3<>/dev/tcp/127.0.0.1/3333) 2> /dev/null; then up=1; break; fi
+            sleep 0.2
+          done
+          if [ "$up" != 1 ]; then cat "$RUNNER_TEMP/playwright-server.log"; exit 1; fi
+          sh tools/vm.sh back 3333
+      - name: The add-on in Cockpit (test/e2e_session.py in the machine, the browser here)
+        run: sh tools/vm.sh root runuser -u ci -- sh -c "'cd /home/ci/sm && . ./session.env && venv/bin/python test/e2e_session.py e2e-session'"
+      - name: Report and logs
+        if: always()
+        run: |
+          mkdir -p e2e-vm
+          sh tools/vm.sh fetch e2e-vm /home/ci/sm/e2e-session || true
+          sh tools/vm.sh fetch e2e-vm /var/lib/cockpit-security-monitor/state.json || true
+          sh tools/vm.sh logs e2e-vm || true
+          cp "$RUNNER_TEMP/playwright-server.log" e2e-vm/ 2> /dev/null || true
+          report=e2e-vm/home/ci/sm/e2e-session/report.md
+          [ ! -f "$report" ] || cat "$report" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep screenshots, report and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.os }}
+          path: e2e-vm/
+
   # The update from the previous release (PREVIOUS_* above) on this throw-away runner
   # (test/e2e/upgrade.sh): a public address, UFW with 5432/tcp and 6379/tcp allowed and a listener
   # on each; that release with its timer on, 6379/tcp marked and a scan; the package of this build

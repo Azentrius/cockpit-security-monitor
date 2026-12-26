@@ -544,8 +544,8 @@ outputs are written by hand after the formats of iptables 1.8.10, iproute2 6.x, 
 0.36, the JSON parts by `test/fixtures/make_fixtures.py`, the SSH keys are real throw-away keys.
 The scenario `fail2ban` is `ufw-docker` plus fail2ban 1.0.2 in the formats of its beautifier and
 jail reader (four jails, one finding of each kind, `fail2ban-db.json` standing in for the
-database); the job `e2e` checks the same against fail2ban as Ubuntu ships it and keeps its raw
-answers in the artifact.
+database); the jobs `e2e` and `e2e-vm` check the same against fail2ban as Ubuntu 24.04, Debian 13
+and Ubuntu 26.04 ship it and keep its raw answers in the artifact.
 `test/fixtures/capture.sh` records a real host (to be made anonymous by hand; with `-` it prints
 everything and keeps nothing, for a remote shell). The scenarios `derived-*` come from four real
 servers recorded that way on 2026-10-20 (CI host, WireGuard edge, IPv6-only host, service host) and
@@ -555,3 +555,11 @@ containers left out with their networks, rules and sockets, personal comments an
 removed; the journal, `/etc/passwd` and authorized_keys are not recorded (`meta.json` says so);
 `test/fixtures/make_states.py` writes the `state-*.json` and `status-*.json` the page tests and the
 preview read. The job `e2e` keeps the raw outputs of its runner in the artifact `e2e-session`.
+
+The job `e2e-vm` runs the same set-up (`test/e2e/setup.sh`) and the same session
+(`test/e2e_session.py`) in VMs of Debian 13 and Ubuntu 26.04 (`tools/vm.sh`: the distributions'
+cloud images, pinned by date and checksum), with Cockpit, UFW, fail2ban and Docker from the
+distribution. The test runs in the machine, the browser on the runner behind an SSH tunnel; the
+runner reaches the machine's SSH and Cockpit from 10.0.2.2, the gateway QEMU shows, and UFW allows
+that one address in addition (`RUNNER`). Raw outputs and logs are in the artifacts `e2e-debian-13`
+and `e2e-ubuntu-26.04`.

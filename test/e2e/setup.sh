@@ -1,14 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Prepares a throw-away machine for test/e2e_session.py (CI, test workflow, job e2e; never a
-# machine you use), as spec 4.7 asks:
+# Prepares a throw-away machine for test/e2e_session.py (CI, test workflow, jobs e2e and e2e-vm;
+# never a machine you use), as spec 4.7 asks:
 #   - two Cockpit users with the passwords given: ADMIN_USER in the sudo group, PLAIN_USER not,
 #   - a public address and a VPN as dummy interfaces (pub0 203.0.113.10/24, wg0 10.8.0.1/24),
 #     the classes the page sorts sources into,
 #   - UFW on: incoming denied, everything from the VPN allowed,
-#   - Docker publishing a port on 0.0.0.0 (sm-web, 8080 -> 80), which Docker forwards past UFW,
-#   - fail2ban from Ubuntu with a jail e2e-web on 8080 (default nftables action: hook input) and
-#     one banned address.
+#   - Docker publishing a port on 0.0.0.0 (sm-web, 8080 -> 80), which Docker forwards past UFW; the
+#     distribution's Docker when the machine has none,
+#   - fail2ban from the distribution with a jail e2e-web on 8080 (default nftables action: hook
+#     input) and one banned address.
+# RUNNER, if set, is an address UFW lets in as well: that of the CI runner a VM is reached from.
 # All output goes to stderr.
 #
 #   sudo env ADMIN_USER=… ADMIN_PW=… PLAIN_USER=… PLAIN_PW=… sh test/e2e/setup.sh
@@ -36,11 +38,14 @@ ip link add wg0 type dummy
 ip addr add 10.8.0.1/24 dev wg0
 ip link set wg0 up
 
+# Before UFW, as on the runner, where Docker already runs.
+command -v docker > /dev/null || sh "$APT_GET" install docker.io
 command -v ufw > /dev/null || sh "$APT_GET" install ufw
 ufw --force reset
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow in on wg0 comment VPN
+[ -z "${RUNNER:-}" ] || ufw allow from "$RUNNER" comment 'CI runner'
 ufw --force enable
 ufw status verbose
 
@@ -52,7 +57,7 @@ done
 docker ps
 ip -br addr
 
-# fail2ban as Ubuntu ships it (banaction nftables: a chain at the hook input) with a jail in front
+# fail2ban as Debian and Ubuntu ship it (banaction nftables: a chain at the hook input) with a jail in front
 # of Docker's 8080, which that ban never reaches, and one address banned in it.
 sh "$APT_GET" install fail2ban python3-systemd
 printf '%s\n' '203.0.113.99 - - [20/Oct/2026:12:00:00 +0000] "GET / HTTP/1.1" 200 12' > /var/log/e2e-web.log
