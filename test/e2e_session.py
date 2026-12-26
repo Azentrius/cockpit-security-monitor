@@ -20,7 +20,8 @@ Playwright drives Chromium through Cockpit's own login and shell. Spec 4.7:
   3. the status for the Status Board, as a user without sudo, with 8080/tcp
      as a finding of its own (fid, link, first sighting) and a check per area;
   4. 8080/tcp marked as expected from the page, then the mark removed: only
-     /etc/cockpit-security-monitor/exposure.conf changes;
+     /etc/cockpit-security-monitor/exposure.conf changes; in the status its
+     finding stays, accepted while the mark stands;
   5. a DOCKER-USER rule, "Refresh": 8080/tcp is "VPN only", and sshd -T is read;
   6. the regular check set up from the page, then switched off;
   7. a user without administrative access (German browser): the menu icon in
@@ -389,11 +390,18 @@ def main():
         mode = root("stat", "-c", "%a %U", MARKS, check=False)
         poll(page, lambda: "Marked as expected" in port_row(frame).inner_text(), 60)
         st = status_doc(E["PLAIN_USER"])
+
+        def finding(doc):
+            return next((f for i in doc.get("items", []) for f in (i.get("findings") or {}).get("list") or []
+                         if f.get("fid") == "port.8080-tcp"), {})
         note("8080/tcp marked as expected from the page: the line in exposure.conf, the status follows",
              ok and "port 8080/tcp e2e test page" in marks and mode == "644 root"
              and "Marked as expected" in port_row(frame).inner_text()
              and {i["id"]: i["state"] for i in st.get("items", [])}.get("exposure") == "info",
              f"{title} -> {res}; {mode}; {marks.splitlines()[-1] if marks else 'no file'}; before: {before[:120]}")
+        kept = {k: v for k, v in finding(st).items() if k != "accepted_until"}
+        note("the marked port stays a finding of the status, with its own severity, accepted for now",
+             bool(finding(st).get("accepted_until")) and kept == f8080, f"{finding(st)}")
         shot(page, "marked")
         title, res, ok, log = run_dialog(page, frame, port_row(frame).locator("[data-unexpect-port='8080/tcp']"))
         marks = root("cat", MARKS, check=False)
@@ -401,6 +409,8 @@ def main():
         note("the mark removed from the page; the previous file kept as exposure.conf.bak",
              ok and not any(line.startswith("port 8080/tcp") for line in marks.splitlines())
              and "port 8080/tcp e2e test page" in backup, f"{title} -> {res}")
+        st = status_doc(E["PLAIN_USER"])
+        note("without the mark the port is an open finding again", finding(st) == f8080, f"{finding(st)}")
 
         # 5. DOCKER-USER: only the VPN may open new connections to the container.
         root("iptables", "-I", "DOCKER-USER", "-o", "docker0", "-m", "conntrack", "--ctstate", "NEW", "!", "-s",

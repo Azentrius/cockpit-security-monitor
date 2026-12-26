@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+A port marked as expected no longer reads as fixed.
+
+- **Marked ports stay in the status:** "Mark as expected" took the port out of the findings the
+  status sends, so Host Settings told "OK again" although the port was still reachable. It now stays
+  among them with its own severity, as accepted (`accepted_until`): Host Settings tells nothing
+  while it is marked and says so when it counts again after the mark is removed, and the Status
+  Board lists it under "Accepted". `accepted_until` is 60 days after the last scan and moves ahead
+  with every scan. The state, the figure and the texts of "Reachable from the internet" are the same
+  as before.
+
 ## 0.4.1 – 2026-11-01
 
 The package texts say what the assessment of each port rests on and which systems the add-on is

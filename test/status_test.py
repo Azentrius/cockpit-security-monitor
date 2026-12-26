@@ -406,14 +406,52 @@ class Extension(unittest.TestCase):
                          [f for f in one["items"][0]["findings"]["list"] if f["fid"] == "port.8080-tcp"],
                          "the first finding unchanged")
 
-    def test_expected_port_is_no_finding(self):
+    def test_expected_port_is_an_accepted_finding(self):
+        """A marked port is still reachable: missing from a complete list it would read as fixed
+        (the contract: "accepted is not fixed"). It stays, with its own severity."""
+        plain = status("ufw-docker")
         marked = status("ufw-docker", {"ports": {"8080/tcp": "test page"}, "containers": {}})
-        self.assertNotIn("port.8080-tcp", fids(marked))
-        self.assertEqual(fids(marked), ["port.80-tcp", "port.443-tcp", "port.443-udp", "port.51820-udp"])
         fx = exposure_findings(marked)
-        self.assertEqual((fx["total"], fx["complete"]), (4, True))
+        self.assertEqual(fids(marked), ["port.80-tcp", "port.443-tcp", "port.443-udp", "port.51820-udp", "port.8080-tcp"],
+                         "the open ones first, though 8080 is the most severe")
+        self.assertEqual((fx["total"], fx["complete"]), (5, True), "the accepted one counts")
         self.assertEqual(checks(marked)["exposure"]["state"], "checked")
-        self.assertIn("port.8080-tcp", fids(status("ufw-docker")), "without the mark it is one")
+        open_one = next(f for f in exposure_findings(plain)["list"] if f["fid"] == "port.8080-tcp")
+        self.assertEqual((open_one["state"], "accepted_until" in open_one), ("warning", False), "without the mark it is open")
+        self.assertEqual(fx["list"][-1], dict(open_one, accepted_until="2026-12-19T12:00:00Z"),
+                         "the same finding, not lowered to info, accepted for 60 days after the scan")
+        self.assertEqual([f["fid"] for f in fx["list"] if "accepted_until" in f], ["port.8080-tcp"], "only the marked one")
+        for lang in ("en", "de"):
+            loc = secstatus.localize(marked, lang, NOW)
+            self.assertEqual(secstatus.problems(loc), [])
+            self.assertEqual(exposure_findings(loc), fx, lang)
+        ex, was = marked["items"][0], plain["items"][0]
+        self.assertEqual((ex["state"], ex["value"], ex["title"]), ("info", was["value"], was["title"]),
+                         "the item itself: an accepted port does not raise it")
+
+    def test_marked_ports_of_every_severity(self):
+        doc, _ = make_states.state("ufw-docker")
+        make_danger(doc, 5432)
+        marks = {"ports": {p: "x" for p in ("5432/tcp", "8080/tcp", "80/tcp", "22/tcp", "7777/tcp")}, "containers": {}}
+        fx = exposure_findings(secstatus.status_file(seccheck.view(doc, marks), "0.1.0"))
+        self.assertEqual([(f["fid"], f["state"], "accepted_until" in f) for f in fx["list"]],
+                         [("port.443-tcp", "info", False), ("port.443-udp", "info", False), ("port.51820-udp", "info", False),
+                          ("port.5432-tcp", "danger", True), ("port.8080-tcp", "warning", True), ("port.80-tcp", "info", True)],
+                         "22 is not reachable from the internet and 7777 is not there: a mark makes no finding")
+        self.assertEqual((fx["total"], fx["complete"]), (6, True))
+
+    def test_acceptance_moves_with_the_scan(self):
+        """A mark has no end date: each scan sets the end anew, always within the 90 days the
+        contract allows after the item's `checked_at`, also over a leap day and a change of year."""
+        self.assertLess(secstatus.ACCEPT_DAYS, secstatus.MAX_ACCEPT_DAYS)
+        doc, _ = make_states.state("ufw-docker")
+        for at, until in (("2026-10-20T12:00:00Z", "2026-12-19T12:00:00Z"), ("2026-10-20T12:15:00Z", "2026-12-19T12:15:00Z"),
+                          ("2026-12-31T23:59:59Z", "2027-03-01T23:59:59Z"), ("2028-01-31T00:00:00Z", "2028-03-31T00:00:00Z")):
+            doc["generated"] = at
+            st = secstatus.status_file(seccheck.view(doc, {"ports": {"8080/tcp": ""}, "containers": {}}), "0.1.0")
+            ends = {f["fid"]: f["accepted_until"] for f in exposure_findings(st)["list"] if "accepted_until" in f}
+            self.assertEqual((st["items"][0]["checked_at"], ends), (at, {"port.8080-tcp": until}))
+            self.assertEqual(secstatus.problems(secstatus.localize(st, "en", NOW)), [])
 
     def test_unread_sources_make_exposure_partial(self):
         """What the exposure rests on could not be read: the check is partial, the list is not
@@ -461,6 +499,7 @@ class Extension(unittest.TestCase):
         self.assertNotIn("port.9090-tcp", [f["fid"] for f in fx["list"]], "not assessable is no finding")
         check, fx = run(results={"iptables-save": text}, files={seccheck.MARKS_FILE: "port 9090/tcp Cockpit\n"})
         self.assertEqual((check["state"], fx["complete"]), ("partial", False), "a mark does not assess it")
+        self.assertNotIn("port.9090-tcp", [f["fid"] for f in fx["list"]], "nor make it a finding")
         check, fx = run()
         self.assertEqual((check["state"], fx["complete"]), ("checked", True), "everything read")
         self.assertNotIn("reason", check)
@@ -535,6 +574,19 @@ class Extension(unittest.TestCase):
         self.assertEqual(checks(st)["exposure"]["state"], "checked", "read fully, only not all listed")
         self.assertEqual(secstatus.problems(secstatus.localize(st, "en", NOW)), [])
         self.assertTrue(len(json.dumps(secstatus.localize(st, "de", NOW)).encode()) < 64 << 10)
+        # Marked: the accepted ones count too and are the first to go, also the most severe.
+        marks = {"ports": {f"{10000 + n}/tcp": "x" for n in range(90, 120)}, "containers": {}}
+        fx = exposure_findings(secstatus.status_file(seccheck.view(doc, marks), "0.1.0"))
+        self.assertEqual((len(fx["list"]), fx["total"], fx["complete"]), (100, 120, False))
+        self.assertEqual([f["fid"] for f in fx["list"][:90]], [f"port.{10000 + n}-tcp" for n in range(90)], "every open one")
+        self.assertFalse(any("accepted_until" in f for f in fx["list"][:90]))
+        self.assertEqual([(f["fid"], f["state"], "accepted_until" in f) for f in fx["list"][90:]],
+                         [(f"port.{10115 + n}-tcp", "danger", True) for n in range(5)] +
+                         [(f"port.{10090 + n}-tcp", "warning", True) for n in range(5)], "then the accepted ones")
+        marks = {"ports": {f"{10000 + n}/tcp": "x" for n in range(120)}, "containers": {}}
+        st = secstatus.status_file(seccheck.view(doc, marks), "0.1.0")
+        self.assertEqual(secstatus.problems(secstatus.localize(st, "en", NOW)), [])
+        self.assertTrue(len(json.dumps(secstatus.localize(st, "de", NOW)).encode()) < 64 << 10)
 
     def test_since_comes_from_first_seen(self):
         doc, _ = make_states.state("ufw-docker")
@@ -566,6 +618,9 @@ class Extension(unittest.TestCase):
         self.assertTrue(broken(lambda d: fx(d)["list"][0].update(link="javascript:alert(1)")))
         self.assertTrue(broken(lambda d: fx(d)["list"][0].update(exposure="everywhere")))
         self.assertTrue(broken(lambda d: fx(d)["list"][0].update(since="yesterday")))
+        self.assertEqual(broken(lambda d: fx(d)["list"][0].update(accepted_until="2027-01-18T12:00:00Z")), [], "90 days")
+        for bad in ("2027-01-18T12:00:01Z", "2026-13-01T00:00:00Z", "2026-12-19", "for good", None, 5):
+            self.assertTrue(broken(lambda d, bad=bad: fx(d)["list"][0].update(accepted_until=bad)), bad)
         self.assertTrue(broken(lambda d: fx(d).update(total=1)))
         self.assertTrue(broken(lambda d: fx(d).update(complete="yes")))
         self.assertTrue(broken(lambda d: fx(d)["list"].extend(
