@@ -209,7 +209,7 @@ system by itself.
 | **Tested** | Python 3.8 and 3.12 | the helper tests against the scenarios (job `python-min` and `make check`); 3.8 is the oldest supported |
 | **Recorded** | four real Ubuntu servers (24.04 and 26.04) | the scan against scenarios derived from their outputs, recorded read only, with addresses, ports and names changed and containers left out (`test/fixtures/derived-*`) |
 | **Package installs** | Debian 13 (`.deb`), Fedora 43 (`.rpm`), in containers (job `test`) | the package installs with the distribution's own dependencies, a scan as root and the status as an unprivileged user answer, the package removes cleanly. No Cockpit, systemd or packet filter runs there. |
-| **Expected, untested** | Debian 12, Ubuntu 22.04 and the versions of Ubuntu between the tested ones, with Cockpit 264 or newer | the page in a real Cockpit there |
+| **Expected, untested** | Debian 12 and Ubuntu 22.04, with Cockpit 264 or newer | the page in a real Cockpit there |
 | **Not supported yet** | Fedora, RHEL, openSUSE | firewalld's tables are followed like any other nft table, but not explained on their own; releases carry no `.rpm`, and the package repository serves the add-on for Debian and Ubuntu only |
 
 ## Install, update, uninstall
