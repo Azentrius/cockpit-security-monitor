@@ -15,8 +15,9 @@ Besides the items it sends the optional parts of the contract (`features`):
 `checks`, how each area went (read fully, in part, not at all, not there),
 and `findings` for the item `exposure`, one per port the internet reaches,
 whose `fid` (`port.<port>-<proto>`) stays the same in every language and on
-every run. When the scan first saw each of them is kept in state.json
-(`first_seen`, see first_seen()).
+every run. A port marked as expected stays among them, accepted for a while
+(`accepted_until`, see findings_of()). When the scan first saw each of them
+is kept in state.json (`first_seen`, see first_seen()).
 """
 
 import os
@@ -41,6 +42,8 @@ FID_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,63}$")
 EXPOSURES = ("internet", "restricted", "internal", "local")
 MAX_CHECKS = 50
 MAX_FINDINGS = 100      # per answer, over all items
+MAX_ACCEPT_DAYS = 90    # the contract: an acceptance further ahead of the check does not count
+ACCEPT_DAYS = 60        # how far ahead of its check a mark is an acceptance (accepted_until())
 TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 PORT_FID_RE = re.compile(r"^port\.\d{1,5}-(tcp|udp|sctp)$")
 PAGE_JS = (os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "plugin", "security.js"),
@@ -697,22 +700,37 @@ def _title(text):
     return text if len(text) <= MAX_TITLE else text[:MAX_TITLE - 2].rstrip() + " …"
 
 
+def accepted_until(doc):
+    """Until when a mark accepts its finding, or None without the time of the
+    scan. A mark has no end, the contract wants one at most MAX_ACCEPT_DAYS
+    after the check: so it ends ACCEPT_DAYS after the scan the answer rests
+    on and moves ahead with every scan."""
+    at = _parse_iso(doc.get("generated"))
+    return (at + timedelta(days=ACCEPT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ") if at else None
+
+
 def findings_of(doc, complete):
     """{complete, total, list} for the item `exposure`: every port at `info`
-    or above (the whole internet reaches it, or only some addresses), not
-    marked as expected; a port that could not be assessed is no finding (it
-    makes the check partial). The most severe first, at most MAX_FINDINGS;
-    `complete` only when the check is "checked" and every finding is listed."""
+    or above before the marks (the whole internet reaches it, or only some
+    addresses); a port that could not be assessed is no finding (it makes the
+    check partial). One marked as expected is still reachable, so it stays
+    with its own severity and `accepted_until`: missing from a complete list
+    it would count as fixed. The open ones first, then the most severe, at
+    most MAX_FINDINGS; `complete` only when the check is "checked" and every
+    finding, accepted or not, is listed."""
     seen = doc.get("first_seen") if isinstance(doc.get("first_seen"), dict) else {}
-    found = [p for p in doc.get("ports") or [] if ORDER.get(p.get("state"), 0) >= ORDER["info"] and "expected" not in p]
-    found.sort(key=lambda p: (-ORDER[p["state"]], p["port"], p["proto"]))
+    until = accepted_until(doc)
+    found = [p for p in doc.get("ports") or [] if ORDER.get(_base(p), 0) >= ORDER["info"]]
+    found.sort(key=lambda p: ("expected" in p, -ORDER[_base(p)], p["port"], p["proto"]))
     out = []
     for p in found[:MAX_FINDINGS]:
         fid = port_fid(p)
-        f = {"fid": fid, "state": p["state"], "title": _title(_port_label(p))}
+        f = {"fid": fid, "state": _base(p), "title": _title(_port_label(p))}
         since = seen.get(fid)
         if isinstance(since, str) and TIME_RE.match(since):
             f["since"] = since
+        if "expected" in p and until:
+            f["accepted_until"] = until
         f["exposure"] = "internet" if _reached(p, "open") else "restricted"
         f["link"] = f"#/exposure/{int(p['port'])}-{p['proto']}"
         out.append(f)
@@ -872,6 +890,13 @@ def _text(v, n):
     return isinstance(v, str) and 0 < len(v) <= n
 
 
+def _acceptance(until, checked_at):
+    """Whether an `accepted_until` counts for the readers of the contract: a
+    time, at most MAX_ACCEPT_DAYS after the check."""
+    end, at = (_parse_iso(x) if isinstance(x, str) else None for x in (until, checked_at))
+    return end is not None and at is not None and end - at <= timedelta(days=MAX_ACCEPT_DAYS)
+
+
 def _problems_optional(status, items):
     """What breaks the optional parts (features, checks, findings)."""
     out = []
@@ -911,6 +936,7 @@ def _problems_optional(status, items):
             if not isinstance(x, dict) or not FID_RE.match(str(x.get("fid", ""))) or x.get("state") not in ORDER or \
                     not _text(x.get("title"), MAX_TITLE) or \
                     ("since" in x and not (isinstance(x["since"], str) and TIME_RE.match(x["since"]))) or \
+                    ("accepted_until" in x and not _acceptance(x["accepted_until"], i.get("checked_at"))) or \
                     ("exposure" in x and x["exposure"] not in EXPOSURES) or \
                     ("link" in x and not LINK_RE.match(str(x["link"]))):
                 out.append("a finding of " + repr(i.get("id")))

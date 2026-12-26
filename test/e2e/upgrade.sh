@@ -19,7 +19,7 @@
 #   - after the upgrade exposure.conf and the timer are as they were; the scan the upgrade starts
 #     writes first_seen (the time of that scan, for the marked port too) and a status with
 #     features, checks and findings: 5432/tcp a finding with that time as its first sighting,
-#     6379/tcp none while it is marked; the next scan keeps the times;
+#     6379/tcp one too, accepted while it is marked; the next scan keeps the times;
 #   - the status as nobody, judged by Status Board's own rules: readable, nothing dropped;
 #   - removing the package keeps exposure.conf and removes the state.
 # Writes OUT/report.md and the raw answers. Exit 1 at the first step that fails.
@@ -171,15 +171,15 @@ note "findings of exposure: $(json "$out/status-after.json" "[(f['fid'], f['stat
     fail "the status does not carry the six checks"
 [ "$(json "$out/status-after.json" "[(f['state'], f.get('since')) for i in d['items'] if i['id'] == 'exposure' for f in i.get('findings', {}).get('list', []) if f['fid'] == 'port.5432-tcp']")" = "[('danger', '$generated')]" ] ||
     fail "5432/tcp is not a finding at danger with the first sighting of that scan"
-[ "$(json "$out/status-after.json" "[f for i in d['items'] for f in i.get('findings', {}).get('list', []) if f['fid'] == 'port.6379-tcp']")" = "[]" ] ||
-    fail "the marked 6379/tcp is a finding"
-ok "first_seen with the time of the first scan for both ports; features, six checks, 5432/tcp a finding since then, the marked port none"
+[ "$(json "$out/status-after.json" "[(f['fid'], f['state'], f.get('since')) for i in d['items'] for f in i.get('findings', {}).get('list', []) if 'accepted_until' in f]")" = "[('port.6379-tcp', 'danger', '$generated')]" ] ||
+    fail "the marked 6379/tcp, and only it, is not an accepted finding at danger"
+ok "first_seen with the time of the first scan for both ports; features, six checks, 5432/tcp a finding since then, the marked port an accepted one"
 
 next "the status as nobody, judged by Status Board's own rules"
 "$node" "$here/board-rules.js" "$board/src/lib/status.js" security "$out/status-after.json" > "$out/board-rules.txt" 2>&1 ||
     { cat "$out/board-rules.txt"; fail "Status Board does not take the status whole"; }
 note "$(cat "$out/board-rules.txt")"
-ok "readable by the board, no item, check or finding dropped"
+ok "readable by the board, no item, check, finding or acceptance dropped"
 
 next "the next scan keeps the first sightings"
 "$helper" scan > "$out/scan-again.txt" 2>&1 || { cat "$out/scan-again.txt"; fail "the scan after the upgrade"; }
