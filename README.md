@@ -205,10 +205,11 @@ system by itself.
 | | Systems | What is checked |
 |---|---|---|
 | **Tested** | Ubuntu 24.04 (GitHub runner) with Ubuntu's own Cockpit, UFW and fail2ban, and Docker from the runner image | the page in a real Cockpit session in Chromium (job `e2e`): installed with apt, the first check by itself through the hardened service, Docker's port reachable past UFW, fail2ban's jail on that port reported as not reaching it, a mark set and removed, "VPN only" with a DOCKER-USER rule, the regular check, the status as a user without sudo, a user without administrative access, the menu icon, links into the tabs, no JavaScript errors |
+| **Tested** | Debian 13 with its Cockpit 337 and Ubuntu 26.04 with its Cockpit 360, in VMs, with UFW, fail2ban and Docker of the distribution | the same session as job `e2e`, with the same `.deb` (job `e2e-vm`, `tools/vm.sh`) |
 | **Tested** | Python 3.8 and 3.12 | the helper tests against the scenarios (job `python-min` and `make check`); 3.8 is the oldest supported |
 | **Recorded** | four real Ubuntu servers (24.04 and 26.04) | the scan against scenarios derived from their outputs, recorded read only, with addresses, ports and names changed and containers left out (`test/fixtures/derived-*`) |
-| **Package installs** | Debian 13 (`.deb`), Fedora 43 (`.rpm`) | the package installs with the distribution's own dependencies, a scan as root and the status as an unprivileged user answer, the package removes cleanly. No Cockpit, systemd or packet filter runs there. |
-| **Expected, untested** | Debian 12 and 13, Ubuntu 22.04 and newer, with Cockpit 264 or newer | the page in a real Cockpit there |
+| **Package installs** | Debian 13 (`.deb`), Fedora 43 (`.rpm`), in containers (job `test`) | the package installs with the distribution's own dependencies, a scan as root and the status as an unprivileged user answer, the package removes cleanly. No Cockpit, systemd or packet filter runs there. |
+| **Expected, untested** | Debian 12, Ubuntu 22.04 and the versions of Ubuntu between the tested ones, with Cockpit 264 or newer | the page in a real Cockpit there |
 | **Not supported yet** | Fedora, RHEL, openSUSE | firewalld's tables are followed like any other nft table, but not explained on their own; releases carry no `.rpm`, and the package repository serves the add-on for Debian and Ubuntu only |
 
 ## Install, update, uninstall
@@ -317,7 +318,8 @@ and names changed and containers left out, so they depict no real host. The CI j
 throw-away runner with UFW on, Docker publishing a port and fail2ban from Ubuntu with a jail in
 front of that port: the page in a real Cockpit reports the port as reachable from the internet past
 UFW, the jail as not reaching it, and the port as VPN only with a DOCKER-USER rule (all steps:
-[Supported systems](#supported-systems)). More in [CONTRIBUTING.md](CONTRIBUTING.md).
+[Supported systems](#supported-systems)). The job `e2e-vm` does the same in VMs of Debian 13 and
+Ubuntu 26.04 with what the distribution ships. More in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Releasing
 
