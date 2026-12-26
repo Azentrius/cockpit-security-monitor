@@ -263,8 +263,9 @@ answer; the page says how old it is. To remove it, delete the file.
 
 A port reachable from the internet that is meant to be (a relay, a game server) can be marked as
 expected with a note, from the page; so can a container finding (a CI runner that needs the Docker
-socket). The finding stays visible as "Marked as expected" and no longer raises the state. The mark
-is a line in `/etc/cockpit-security-monitor/exposure.conf`, which you may also edit by hand:
+socket). The finding stays visible as "Marked as expected" and no longer raises the state. In the
+status for the Status Board and Host Settings a marked port is an accepted finding, not a fixed one:
+it counts again as soon as the mark is removed. The mark is a line in `/etc/cockpit-security-monitor/exposure.conf`, which you may also edit by hand:
 
 ```
 port 8080/tcp Rustdesk relay, reachable on purpose

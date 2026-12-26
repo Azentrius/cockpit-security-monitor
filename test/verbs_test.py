@@ -126,7 +126,10 @@ class Marks(unittest.TestCase):
                 st = json.load(f)
             self.assertEqual(st["items"][0]["state"], "info", "the status follows the mark at once")
             self.assertEqual(stat.S_IMODE(os.stat(self.status).st_mode), 0o644)
-            self.assertNotIn("port.8080-tcp", self.findings(), "a port marked as expected is no finding")
+            found = self.findings()["port.8080-tcp"]
+            self.assertEqual((found["state"], found["since"], found["accepted_until"]),
+                             ("warning", "2026-10-01T08:00:00Z", "2026-12-19T12:00:00Z"),
+                             "a port marked as expected stays a finding, accepted")
 
             rc, _, _ = self.mark("expect", ["container", "runner", "docker-socket", "--note", "CI needs it"])
             self.assertEqual(rc, 0)
@@ -137,8 +140,10 @@ class Marks(unittest.TestCase):
             rc, out, _ = self.mark("unexpect", ["port", "8080/tcp"])
             self.assertEqual((rc, out.strip()), (0, "Mark removed: 8080/tcp."))
             self.assertEqual(self.read()[0]["ports"], {})
-            self.assertEqual(self.findings()["port.8080-tcp"]["since"], "2026-10-01T08:00:00Z",
-                             "a finding again once the mark is gone, first seen when the state says")
+            found = self.findings()["port.8080-tcp"]
+            self.assertEqual((found["state"], found["since"], "accepted_until" in found),
+                             ("warning", "2026-10-01T08:00:00Z", False),
+                             "an open finding again once the mark is gone, first seen when the state says")
             rc, out, _ = self.mark("unexpect", ["port", "8080/tcp"])
             self.assertEqual((rc, out.strip()), (0, "Not marked; nothing changed."))
 
